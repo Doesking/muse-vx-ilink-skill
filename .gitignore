@@ -1,0 +1,19 @@
+# Credentials and runtime state — NEVER commit
+data/
+session.json
+owner.json
+contacts.json
+seen_ids.json
+send_ledger.json
+send_audit.jsonl
+chatlog*.md
+media/
+*.bak-*
+
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# OS / editor
+.DS_Store
