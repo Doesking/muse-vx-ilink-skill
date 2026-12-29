@@ -30,8 +30,10 @@ except FileNotFoundError:
     raise SystemExit(0)
 
 SAFE = ("kind", "message_id", "text", "quoted_text", "quoted_kind",
+        "quoted_title", "quoted_media_path", "quoted_fragment",
         "media_path", "preview_path", "frame_paths", "video_meta",
-        "voice_text", "file_name", "ts", "timestamp")
+        "media_error", "media_bytes", "width", "height",
+        "voice_text", "voice_duration_ms", "file_name", "ts", "timestamp")
 out = []
 for m in msgs:
     item = {k: m[k] for k in SAFE if k in m}

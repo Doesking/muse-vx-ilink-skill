@@ -192,6 +192,55 @@ applied vs. already present.
    `send-reply.py [key-suffix]` reads recipient/token/key from
    the processing file internally and takes the body on stdin,
    `typing.py start|stop` does the same for the typing indicator.
+   `read-msgs.py` must pass through `media_error`, `media_bytes`,
+   `width`/`height`, and the quoted-media fields (item 10) — a
+   whitelist that drops `media_error` blinds the worker exactly
+   when a download fails.
+
+10. **Media download/decrypt resilience + error surfacing
+    (required).** An inbound image whose download or decrypt fails
+    must never arrive as a bare `[图片]` placeholder with no
+    diagnosable cause (observed live 2026-12-29: the photo
+    downloaded intact but AES decryption failed, and the reason
+    was swallowed twice — poll stderr discarded by the hook
+    script, `media_error` filtered out by `read-msgs.py`).
+    Required behavior in `ilink.py`:
+    - `download_media_item` returns `(path, None)` or
+      `(None, sanitized_error)`; poll stores the error as
+      `entry["media_error"]`. Errors carry labels, HTTP status,
+      byte counts, key-candidate lengths, and item/media **key
+      names** only — never URLs (the encrypted query param is
+      credential-shaped) or key material. Exception strings are
+      reduced to the exception type name for the same reason.
+    - URL candidates in order: primary `media.full_url`, then the
+      `encrypt_query_param` CDN form, then `thumb_media` (a
+      thumbnail beats a lost photo). HTTP 4xx fails fast to the
+      next candidate instead of retrying a dead URL; 5xx/network
+      errors keep the resume-retry loop.
+    - Key candidates from every shipped encoding: bare hex
+      `aeskey`, base64(raw16), base64(hex32), base64(raw32),
+      URL-safe base64, double-base64. Collect all, dedupe, and let
+      validation decide — never raise on the first unparsable one.
+    - Decrypt variant matrix, in phases: (1) AES-ECB/CBC-IV0/
+      CBC-IVkey × PKCS7 across key candidates and derivations
+      (md5(key), md5(hexkey), sha256(key)[:16], reversed key);
+      padding validity is the acceptance test. (2) No-padding
+      variants, accepted only on full-image plausibility (magic +
+      JPEG EOI + PIL decode verify) — magic alone false-accepts,
+      because CBC-IV0 and ECB share the first block. Also accept
+      plaintext-as-is when the CDN object was never encrypted.
+      Log the winning variant (`MEDIA_RECOVERED:... via <label>`)
+      so the fix is known, not guessed; never write a file whose
+      decrypt did not validate.
+    - `ilink-watch.sh` captures poll stderr and appends only
+      `MEDIA_ERROR:` / `MEDIA_RECOVERED:` /
+      `MEDIA_PREPROCESS_ERROR:` lines (truncated) to `poll.log`;
+      all other stderr is still discarded so credential-shaped
+      content cannot land in logs.
+    - Note the loss boundary: once poll commits the cursor, a
+      failed item's raw download info is gone and the photo cannot
+      be recovered from the bridge — the owner must resend. That
+      is why the fallbacks above run inside poll, before commit.
 
 Verify before login (all must pass):
 
@@ -202,8 +251,12 @@ grep -q _preprocess_media ilink.py && grep -q ThreadPoolExecutor ilink.py
 grep -q 'ILINK_WARM_IDLE:-420' examples/muse-hook/ilink-warm-wait.sh
 grep -q 'ILINK_WARM_POLL:-2' examples/muse-hook/ilink-warm-wait.sh
 grep -q 'ILINK_STALE_PROC_SECS:-180' examples/muse-hook/ilink-watch.sh
+grep -q 'def _decrypt_variants' ilink.py && grep -q 'def _aes_key_candidates' ilink.py
+grep -q 'media_error' ilink.py && grep -q 'media_error' read-msgs.py
+grep -q 'MEDIA_ERROR' examples/muse-hook/ilink-watch.sh
 # Idempotency: re-running deployment must not duplicate definitions
 test "$(grep -c '^def _preprocess_media' ilink.py)" = 1
+test "$(grep -c '^def _decrypt_variants' ilink.py)" = 1
 test "$(grep -c '^typing_keepalive()' examples/muse-hook/ilink-watch.sh)" = 1
 bash -n examples/muse-hook/ilink-watch.sh examples/muse-hook/ilink-warm-wait.sh
 ./venv/bin/python -m py_compile ilink.py
@@ -320,6 +373,7 @@ but replies slowly is a failed deployment.
 | Messages arrive but no reply | Check the hook is enabled, the pending/processing queue files, and that the sender matches `owner_id`. |
 | Duplicate replies | Ensure sends use `--key <first_message_id>` and failed sends are not manually retried. |
 | Media send/receive fails | Check reachability of `novac2c.cdn.weixin.qq.com`. |
+| Image arrives as bare `[图片]`, no file | Read `media_error` on the queue entry (via `read-msgs.py`) and the `MEDIA_ERROR:` line in `poll.log`: `HTTP 4xx` on every URL = CDN link dead; `decrypt failed` with sub/media key names = a key/mode variant the matrix does not cover yet — extend `_decrypt_variants`/`_aes_key_candidates` (item 10), then ask the owner to resend (the committed original is unrecoverable). If `media_error` is missing entirely, the item-10 patch is not applied. |
 | Replies feel slow, or WeChat shows a "cannot connect" placeholder | Re-check the Performance defaults section: typing keep-alive (40 s hook throttle / 45 s worker refresh), parallel media downloads, image previews / video frames, warm-wait 420 s idle. Verify the marker greps still pass after any upstream update — updates can silently drop local patches. |
 | Worker seems stuck | Check processing-file heartbeat age; watchdog alerts on stale hooks. |
 
