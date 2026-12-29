@@ -191,7 +191,9 @@ applied vs. already present.
    with credentials stripped (`is_owner` instead of sender id),
    `send-reply.py [key-suffix]` reads recipient/token/key from
    the processing file internally and takes the body on stdin,
-   `typing.py start|stop` does the same for the typing indicator.
+   `typing-indicator.py start|stop` does the same for the typing
+   indicator. Helper names must never collide with stdlib modules
+   (item 11).
    `read-msgs.py` must pass through `media_error`, `media_bytes`,
    `width`/`height`, and the quoted-media fields (item 10) — a
    whitelist that drops `media_error` blinds the worker exactly
@@ -242,6 +244,25 @@ applied vs. already present.
       be recovered from the bridge — the owner must resend. That
       is why the fallbacks above run inside poll, before commit.
 
+11. **Never name a helper after a stdlib module (required).**
+    Helpers ship next to `ilink.py`, whose directory is
+    `sys.path[0]` when poll runs — so a helper called `typing.py`
+    shadows the stdlib `typing` module. `cryptography` imports
+    `typing` during media decrypt, which executed the helper's top
+    level instead: it tried to open the (not yet existing)
+    processing queue and every inbound image died with
+    `decrypt exception:FileNotFoundError@<module>:11`, while text
+    kept working because it never imports `cryptography`
+    (observed live 2026-12-29, ~2 h of lost images; earlier
+    decrypt-variant work was chasing a symptom). Rules: helpers use
+    non-stdlib names (`typing-indicator.py`, `read-msgs.py`,
+    `send-reply.py`); helper bodies sit behind a `__main__` guard
+    so an accidental import is harmless; delete stale
+    `__pycache__/typing*.pyc` after a rename; `ilink.py preflight`
+    fails on any stdlib-named `.py` next to `ilink.py`
+    (`no stdlib shadow` check) and reports a non-ImportError
+    cryptography import failure as a probable shadow.
+
 Verify before login (all must pass):
 
 ```bash
@@ -254,6 +275,7 @@ grep -q 'ILINK_STALE_PROC_SECS:-180' examples/muse-hook/ilink-watch.sh
 grep -q 'def _decrypt_variants' ilink.py && grep -q 'def _aes_key_candidates' ilink.py
 grep -q 'media_error' ilink.py && grep -q 'media_error' read-msgs.py
 grep -q 'MEDIA_ERROR' examples/muse-hook/ilink-watch.sh
+grep -q 'no stdlib shadow' ilink.py && test ! -e typing.py
 # Idempotency: re-running deployment must not duplicate definitions
 test "$(grep -c '^def _preprocess_media' ilink.py)" = 1
 test "$(grep -c '^def _decrypt_variants' ilink.py)" = 1
@@ -373,6 +395,7 @@ but replies slowly is a failed deployment.
 | Messages arrive but no reply | Check the hook is enabled, the pending/processing queue files, and that the sender matches `owner_id`. |
 | Duplicate replies | Ensure sends use `--key <first_message_id>` and failed sends are not manually retried. |
 | Media send/receive fails | Check reachability of `novac2c.cdn.weixin.qq.com`. |
+| Image fails with `decrypt exception:FileNotFoundError@<module>:<line>` | A helper next to `ilink.py` shadows a stdlib module (classically `typing.py`, item 11): `cryptography`'s `import typing` executes the helper instead. Rename it (`typing-indicator.py`), clear `__pycache__`, run `ilink.py preflight` (`no stdlib shadow` must PASS), then ask the owner to resend. |
 | Image arrives as bare `[图片]`, no file | Read `media_error` on the queue entry (via `read-msgs.py`) and the `MEDIA_ERROR:` line in `poll.log`: `HTTP 4xx` on every URL = CDN link dead; `decrypt failed` with sub/media key names = a key/mode variant the matrix does not cover yet — extend `_decrypt_variants`/`_aes_key_candidates` (item 10), then ask the owner to resend (the committed original is unrecoverable). If `media_error` is missing entirely, the item-10 patch is not applied. |
 | Replies feel slow, or WeChat shows a "cannot connect" placeholder | Re-check the Performance defaults section: typing keep-alive (40 s hook throttle / 45 s worker refresh), parallel media downloads, image previews / video frames, warm-wait 420 s idle. Verify the marker greps still pass after any upstream update — updates can silently drop local patches. |
 | Worker seems stuck | Check processing-file heartbeat age; watchdog alerts on stale hooks. |

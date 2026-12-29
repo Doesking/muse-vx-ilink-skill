@@ -13,7 +13,7 @@ hook, and replies in WeChat with idempotent sends.
 | File | Purpose |
 |---|---|
 | `SKILL.md` | The Skill itself: step-by-step deployment, reply protocol, security rules, troubleshooting |
-| `read-msgs.py` / `send-reply.py` / `typing.py` | Credential-safe queue helpers the worker uses instead of touching raw queue/token files (SKILL.md item 9) |
+| `read-msgs.py` / `send-reply.py` / `typing-indicator.py` | Credential-safe queue helpers the worker uses instead of touching raw queue/token files (SKILL.md item 9) |
 | `.gitignore` | Guarantees credentials and runtime data can never be committed |
 
 This repo intentionally does **not** redistribute the upstream
