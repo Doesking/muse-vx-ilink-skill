@@ -8,6 +8,9 @@ send_ledger.json
 send_audit.jsonl
 chatlog*.md
 media/
+backups/
+frames/
+*_preview.jpg
 *.bak-*
 
 # Python
